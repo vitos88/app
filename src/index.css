@@ -237,6 +237,8 @@
 .media-preview-stage { min-width: 0; min-height: 120px; display: grid; place-items: center; overflow: auto; border-radius: 9px; background: oklch(0.16 0.02 165); }
 .media-preview-stage img { display: block; width: auto; height: auto; max-width: 100%; max-height: 68dvh; object-fit: contain; }
 .media-unavailable { display: flex; align-items: center; gap: 8px; padding: 8px; color: oklch(var(--muted-foreground)); font-size: 11px; }
+.media-unavailable:not(:disabled) { cursor: pointer; }
+.media-unavailable:not(:disabled):hover { color: oklch(var(--foreground)); text-decoration: underline; }
 .conversation-empty { max-width: 420px; margin: auto; padding: 32px; text-align: center; }
 .empty-icon { width: 66px; height: 66px; margin: 0 auto 20px; display: grid; place-items: center; border-radius: 22px; color: oklch(0.45 0.08 160); background: oklch(0.885 0.035 158); transform: rotate(-4deg); }
 .conversation-empty h2 { margin: 0; font-size: 24px; letter-spacing: -.04em; }

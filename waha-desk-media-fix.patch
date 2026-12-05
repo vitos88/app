@@ -1,0 +1,118 @@
+diff --git a/server/app.test.ts b/server/app.test.ts
+index d1369a9..55e0483 100644
+--- a/server/app.test.ts
++++ b/server/app.test.ts
+@@ -211,6 +211,29 @@ test('возвращает страницы чатов и сообщений', a
+   assert.equal(withEvent.event.extraGuestsAllowed, true)
+ })
+ 
++test('отдаёт медиа по ссылке WAHA с другим origin, чем адрес подключения', async () => {
++  // WAHA генерирует ссылки на файлы от WAHA_BASE_URL (по умолчанию
++  // http://localhost:3000) — он может отличаться от baseUrl подключения
++  // (docker-имя хоста, IP, reverse proxy). Прокси обязан брать из ссылки
++  // только путь /api/files/... и обращаться к настроенному WAHA, иначе
++  // все вложения показываются кнопкой «Файл недоступен».
++  const chats = await request('GET', `/api/connections/${connectionId}/sessions/default/chats?limit=50&offset=0`)
++  const chatId = encodeURIComponent(chats.data[0].id)
++  const messages = await request('GET', `/api/connections/${connectionId}/sessions/default/chats/${chatId}/messages?limit=50&offset=0`)
++  const withMedia = messages.data.find((message: { id: string }) => message.id.endsWith('_MSG118'))
++  assert.ok(withMedia.media?.url, 'у сообщения с медиа должен быть прокси-URL')
++  // Ссылка от WAHA указывает на localhost, а подключение — на 127.0.0.1.
++  const rawUrl = decodeURIComponent(withMedia.media.url.split('url=')[1])
++  assert.match(rawUrl, /^http:\/\/localhost:\d+\/api\/files\//)
++  const media = await fetch(`${appUrl}${withMedia.media.url}`, { headers })
++  assert.equal(media.status, 200, `прокси медиа вернул ${media.status} для ${rawUrl}`)
++  assert.match(media.headers.get('content-type') ?? '', /image\/svg\+xml/)
++  assert.match(await media.text(), /WAHA Desk/)
++  // Прокси по-прежнему нельзя увести на произвольный путь: не /api/files/ → 400.
++  const foreign = await fetch(`${appUrl}/api/connections/${connectionId}/media?url=${encodeURIComponent('http://localhost:43805/api/other/secret')}`, { headers })
++  assert.equal(foreign.status, 400)
++})
++
+ test('сохраняет мероприятие из webhook и возвращает его с историей', async () => {
+   const chatId = '79001100000@c.us'
+   const messageId = `false_${chatId}_EVENT_WEBHOOK`
+diff --git a/server/app.ts b/server/app.ts
+index d284bdc..c73c22d 100644
+--- a/server/app.ts
++++ b/server/app.ts
+@@ -483,8 +483,13 @@ export async function buildApp(): Promise<FastifyInstance> {
+     } catch {
+       throw Object.assign(new Error('Некорректный URL файла'), { statusCode: 400 })
+     }
+-    const base = new URL(connection.baseUrl)
+-    if (target.origin !== base.origin || !target.pathname.startsWith('/api/files/')) {
++    // Файлы WAHA всегда лежат на самом WAHA-сервере (/api/files/...), но ссылки
++    // WAHA генерирует от WAHA_BASE_URL (по умолчанию http://localhost:3000) —
++    // он может отличаться от адреса подключения (docker-имя хоста, IP, reverse
++    // proxy). Берём из ссылки только путь и всегда качаем через baseUrl
++    // подключения: это чинит несовпадение origin и при этом не позволяет
++    // использовать прокси для запросов к чужим хостам (SSRF).
++    if (!target.pathname.startsWith('/api/files/')) {
+       throw Object.assign(new Error('Недопустимый адрес файла'), { statusCode: 400 })
+     }
+     const response = await waha.binary(connection, `${target.pathname}${target.search}`, 'application/octet-stream', config.mediaTimeoutMs)
+diff --git a/src/components/Conversation.tsx b/src/components/Conversation.tsx
+index 7d78ab8..0c1336c 100644
+--- a/src/components/Conversation.tsx
++++ b/src/components/Conversation.tsx
+@@ -114,6 +114,7 @@ function messageLabel(message: Message) {
+ 
+ // URL медиа, которые уже не удалось скачать: не дёргаем сеть повторно
+ // при каждом открытии чата, сразу показываем «Файл недоступен».
++// Клик по кнопке повторяет попытку — сервер или сеть могли починиться.
+ const failedMediaUrls = new Set<string>()
+ 
+ function MediaView({ message }: { message: Message }) {
+@@ -134,8 +135,11 @@ function MediaView({ message }: { message: Message }) {
+       if (!active) return
+       objectUrl = URL.createObjectURL(blob)
+       setUrl(objectUrl)
+-    }).catch(() => {
++    }).catch((error) => {
+       failedMediaUrls.add(source)
++      // Причина сбоя — только в консоль браузера: интерфейс показывает
++      // нейтральную кнопку, без сырых ошибок WAHA в переписке.
++      console.warn('waha-desk: не удалось скачать медиа', source, error)
+       if (active) setLoadError(true)
+     }).finally(() => active && setLoading(false))
+     return () => { active = false; if (objectUrl) URL.revokeObjectURL(objectUrl) }
+@@ -143,6 +147,14 @@ function MediaView({ message }: { message: Message }) {
+ 
+   if (!media) return null
+   const filename = media.filename || `waha-${message.id.slice(-12)}`
++  const retry = () => {
++    if (!source || loading) return
++    failedMediaUrls.delete(source)
++    setUrl('')
++    setLoadError(false)
++    setPlaybackError(false)
++    setLoading(true)
++  }
+   const download = async () => {
+     if (!source) return
+     try {
+@@ -162,7 +174,9 @@ function MediaView({ message }: { message: Message }) {
+ 
+   if (!source || media.error || failedMediaUrls.has(source)) {
+     const label = !source ? 'Медиа не скачано WAHA' : (media.error || 'Файл недоступен')
+-    return <button type="button" className="media-unavailable" disabled title={label}><File size={18} />{label}</button>
++    // Повторить загрузку можно только после сбоя скачивания: если файла нет
++    // на стороне WAHA (media.error или пустой url) — кнопка остаётся неактивной.
++    return <button type="button" className="media-unavailable" disabled={!source || Boolean(media.error)} onClick={retry} title={!source || media.error ? label : 'Файл недоступен — нажмите, чтобы повторить'}><File size={18} />{label}</button>
+   }
+   if (media.mimetype?.startsWith('image/')) return <div className="image-message-wrap">
+     <button type="button" className="image-message" onClick={() => setPreviewOpen(true)} disabled={!url || loadError} title="Открыть изображение" aria-label="Открыть изображение">
+diff --git a/src/index.css b/src/index.css
+index 3924eb6..2f58b2c 100644
+--- a/src/index.css
++++ b/src/index.css
+@@ -237,6 +237,8 @@
+ .media-preview-stage { min-width: 0; min-height: 120px; display: grid; place-items: center; overflow: auto; border-radius: 9px; background: oklch(0.16 0.02 165); }
+ .media-preview-stage img { display: block; width: auto; height: auto; max-width: 100%; max-height: 68dvh; object-fit: contain; }
+ .media-unavailable { display: flex; align-items: center; gap: 8px; padding: 8px; color: oklch(var(--muted-foreground)); font-size: 11px; }
++.media-unavailable:not(:disabled) { cursor: pointer; }
++.media-unavailable:not(:disabled):hover { color: oklch(var(--foreground)); text-decoration: underline; }
+ .conversation-empty { max-width: 420px; margin: auto; padding: 32px; text-align: center; }
+ .empty-icon { width: 66px; height: 66px; margin: 0 auto 20px; display: grid; place-items: center; border-radius: 22px; color: oklch(0.45 0.08 160); background: oklch(0.885 0.035 158); transform: rotate(-4deg); }
+ .conversation-empty h2 { margin: 0; font-size: 24px; letter-spacing: -.04em; }

@@ -211,6 +211,29 @@ test('возвращает страницы чатов и сообщений', a
   assert.equal(withEvent.event.extraGuestsAllowed, true)
 })
 
+test('отдаёт медиа по ссылке WAHA с другим origin, чем адрес подключения', async () => {
+  // WAHA генерирует ссылки на файлы от WAHA_BASE_URL (по умолчанию
+  // http://localhost:3000) — он может отличаться от baseUrl подключения
+  // (docker-имя хоста, IP, reverse proxy). Прокси обязан брать из ссылки
+  // только путь /api/files/... и обращаться к настроенному WAHA, иначе
+  // все вложения показываются кнопкой «Файл недоступен».
+  const chats = await request('GET', `/api/connections/${connectionId}/sessions/default/chats?limit=50&offset=0`)
+  const chatId = encodeURIComponent(chats.data[0].id)
+  const messages = await request('GET', `/api/connections/${connectionId}/sessions/default/chats/${chatId}/messages?limit=50&offset=0`)
+  const withMedia = messages.data.find((message: { id: string }) => message.id.endsWith('_MSG118'))
+  assert.ok(withMedia.media?.url, 'у сообщения с медиа должен быть прокси-URL')
+  // Ссылка от WAHA указывает на localhost, а подключение — на 127.0.0.1.
+  const rawUrl = decodeURIComponent(withMedia.media.url.split('url=')[1])
+  assert.match(rawUrl, /^http:\/\/localhost:\d+\/api\/files\//)
+  const media = await fetch(`${appUrl}${withMedia.media.url}`, { headers })
+  assert.equal(media.status, 200, `прокси медиа вернул ${media.status} для ${rawUrl}`)
+  assert.match(media.headers.get('content-type') ?? '', /image\/svg\+xml/)
+  assert.match(await media.text(), /WAHA Desk/)
+  // Прокси по-прежнему нельзя увести на произвольный путь: не /api/files/ → 400.
+  const foreign = await fetch(`${appUrl}/api/connections/${connectionId}/media?url=${encodeURIComponent('http://localhost:43805/api/other/secret')}`, { headers })
+  assert.equal(foreign.status, 400)
+})
+
 test('сохраняет мероприятие из webhook и возвращает его с историей', async () => {
   const chatId = '79001100000@c.us'
   const messageId = `false_${chatId}_EVENT_WEBHOOK`

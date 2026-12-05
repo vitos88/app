@@ -483,8 +483,13 @@ export async function buildApp(): Promise<FastifyInstance> {
     } catch {
       throw Object.assign(new Error('Некорректный URL файла'), { statusCode: 400 })
     }
-    const base = new URL(connection.baseUrl)
-    if (target.origin !== base.origin || !target.pathname.startsWith('/api/files/')) {
+    // Файлы WAHA всегда лежат на самом WAHA-сервере (/api/files/...), но ссылки
+    // WAHA генерирует от WAHA_BASE_URL (по умолчанию http://localhost:3000) —
+    // он может отличаться от адреса подключения (docker-имя хоста, IP, reverse
+    // proxy). Берём из ссылки только путь и всегда качаем через baseUrl
+    // подключения: это чинит несовпадение origin и при этом не позволяет
+    // использовать прокси для запросов к чужим хостам (SSRF).
+    if (!target.pathname.startsWith('/api/files/')) {
       throw Object.assign(new Error('Недопустимый адрес файла'), { statusCode: 400 })
     }
     const response = await waha.binary(connection, `${target.pathname}${target.search}`, 'application/octet-stream', config.mediaTimeoutMs)

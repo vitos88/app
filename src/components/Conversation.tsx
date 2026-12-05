@@ -114,6 +114,7 @@ function messageLabel(message: Message) {
 
 // URL медиа, которые уже не удалось скачать: не дёргаем сеть повторно
 // при каждом открытии чата, сразу показываем «Файл недоступен».
+// Клик по кнопке повторяет попытку — сервер или сеть могли починиться.
 const failedMediaUrls = new Set<string>()
 
 function MediaView({ message }: { message: Message }) {
@@ -134,8 +135,11 @@ function MediaView({ message }: { message: Message }) {
       if (!active) return
       objectUrl = URL.createObjectURL(blob)
       setUrl(objectUrl)
-    }).catch(() => {
+    }).catch((error) => {
       failedMediaUrls.add(source)
+      // Причина сбоя — только в консоль браузера: интерфейс показывает
+      // нейтральную кнопку, без сырых ошибок WAHA в переписке.
+      console.warn('waha-desk: не удалось скачать медиа', source, error)
       if (active) setLoadError(true)
     }).finally(() => active && setLoading(false))
     return () => { active = false; if (objectUrl) URL.revokeObjectURL(objectUrl) }
@@ -143,6 +147,14 @@ function MediaView({ message }: { message: Message }) {
 
   if (!media) return null
   const filename = media.filename || `waha-${message.id.slice(-12)}`
+  const retry = () => {
+    if (!source || loading) return
+    failedMediaUrls.delete(source)
+    setUrl('')
+    setLoadError(false)
+    setPlaybackError(false)
+    setLoading(true)
+  }
   const download = async () => {
     if (!source) return
     try {
@@ -162,7 +174,9 @@ function MediaView({ message }: { message: Message }) {
 
   if (!source || media.error || failedMediaUrls.has(source)) {
     const label = !source ? 'Медиа не скачано WAHA' : (media.error || 'Файл недоступен')
-    return <button type="button" className="media-unavailable" disabled title={label}><File size={18} />{label}</button>
+    // Повторить загрузку можно только после сбоя скачивания: если файла нет
+    // на стороне WAHA (media.error или пустой url) — кнопка остаётся неактивной.
+    return <button type="button" className="media-unavailable" disabled={!source || Boolean(media.error)} onClick={retry} title={!source || media.error ? label : 'Файл недоступен — нажмите, чтобы повторить'}><File size={18} />{label}</button>
   }
   if (media.mimetype?.startsWith('image/')) return <div className="image-message-wrap">
     <button type="button" className="image-message" onClick={() => setPreviewOpen(true)} disabled={!url || loadError} title="Открыть изображение" aria-label="Открыть изображение">
