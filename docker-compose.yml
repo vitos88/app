@@ -1,0 +1,13 @@
+services:
+  waha-desk:
+    build: .
+    container_name: waha-desk
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "8787:8787"
+    volumes:
+      - waha-desk-data:/app/data
+
+volumes:
+  waha-desk-data:

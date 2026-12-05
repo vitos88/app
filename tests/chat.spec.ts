@@ -1,0 +1,168 @@
+import { test, expect } from '@playwright/test'
+
+test('основной сценарий WAHA Desk на 1000 сессиях', async ({ page }) => {
+  const consoleErrors: string[] = []
+  const notFound: string[] = []
+  const downloads: string[] = []
+  page.on('console', (message) => { if (message.type() === 'error') consoleErrors.push(message.text()) })
+  page.on('response', (response) => { if (response.status() === 404) notFound.push(response.url()) })
+  page.on('download', (download) => downloads.push(download.suggestedFilename()))
+
+  const authorization = { authorization: `Bearer ${'test-browser-token'}` }
+  const saved = await page.request.get('/api/connections', { headers: authorization })
+  expect(saved.ok()).toBe(true)
+  const connections = await saved.json() as Array<{ id: string }>
+  for (const connection of connections) {
+    const removed = await page.request.delete(`/api/connections/${connection.id}`, { headers: authorization })
+    expect(removed.ok()).toBe(true)
+  }
+
+  await page.goto('/')
+  await page.getByLabel('Ключ доступа').fill('test-browser-token')
+  await page.getByRole('button', { name: 'Войти' }).click()
+  await expect(page.getByRole('heading', { name: 'Подключить WAHA Core' })).toBeVisible()
+  await page.getByLabel('Название сервера').fill('Demo · 1000 сессий')
+  await page.getByLabel('IP или URL сервера WAHA').fill('http://localhost:13000')
+  await page.getByLabel('Сессия для быстрого открытия').fill('default')
+  await page.getByRole('button', { name: 'Проверить и подключить' }).click()
+
+  await expect(page.getByRole('heading', { name: 'Чаты' })).toBeVisible()
+  await expect.poll(async () => Number(await page.locator('.session-count').textContent())).toBeGreaterThanOrEqual(1000)
+  const renderedSessions = await page.locator('.session-row').count()
+  expect(renderedSessions).toBeLessThan(30)
+  await expect(page.locator('.chat-row').first()).toBeVisible()
+  await expect(page.locator('.chat-row .chat-avatar img').first()).toBeVisible()
+  expect(await page.locator('.chat-row').count()).toBeLessThan(30)
+  await expect(page.locator('.realtime-state')).toContainText('События в реальном времени')
+
+  await page.locator('.chat-scroll').evaluate((element) => { element.scrollTop = element.scrollHeight })
+  await page.getByRole('button', { name: 'Загрузить ещё' }).click()
+  await expect(page.locator('.chat-filter-row > span')).toHaveText('100+')
+
+  await page.locator('.chat-row').first().click()
+  await expect(page.locator('.message-bubble').first()).toBeVisible()
+  await expect(page.locator('.chat-row.selected .chat-avatar img')).toBeVisible()
+  await expect(page.locator('.conversation-avatar img')).toBeVisible()
+  await expect(page.locator('.presence-label')).toContainText('был(а) в сети:')
+  await page.getByRole('button', { name: 'Открыть изображение' }).click()
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await expect(page.locator('.media-preview-dialog img')).toBeVisible()
+  expect(downloads).toEqual([])
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+
+  const location = page.locator('.location-message')
+  await expect(location).toContainText('Москва, Красная площадь')
+  await expect(location).toContainText('55.755800, 37.617300')
+  expect(await location.getAttribute('href')).toContain('55.7558%2C37.6173')
+  const contact = page.locator('.contact-message')
+  await expect(contact).toContainText('Иван Петров')
+  await expect(contact).toContainText('ООО Пример')
+  await expect(contact.getByRole('link', { name: '+7 900 123-45-67' })).toHaveAttribute('href', 'tel:+79001234567')
+  const poll = page.locator('.poll-message')
+  await expect(poll).toContainText('Вопрос')
+  await expect(poll).toContainText('Можно выбрать несколько вариантов')
+  await expect(poll.locator('.poll-options li')).toHaveCount(2)
+  await expect(poll.locator('.poll-options li').nth(0)).toContainText('1')
+  await expect(poll.locator('.poll-options li').nth(1)).toContainText('2')
+  const event = page.locator('.event-message')
+  await expect(event).toContainText('Название')
+  await expect(event).toContainText('Проверка карточки мероприятия')
+  await expect(event).toContainText('Тестовая площадка')
+  await expect(event).toContainText('Идут: 1')
+  await expect(event).toContainText('Можно прийти с гостями')
+  await expect(page.locator('.unsupported-message')).toHaveCount(0)
+  await page.screenshot({ path: 'test-results/waha-location-contact.png', fullPage: true })
+  await event.scrollIntoViewIfNeeded()
+  await page.screenshot({ path: 'test-results/waha-poll-event.png', fullPage: true })
+
+  const reactedMessage = page.locator('.message-bubble').filter({ hasText: 'Да, всё согласовано. Ожидаю подтверждение.' })
+  await expect(reactedMessage.locator('.reaction-chip')).toContainText('❤️')
+  await reactedMessage.hover()
+  await reactedMessage.getByRole('button', { name: 'Поставить реакцию', exact: true }).click()
+  await expect(page.locator('.quick-reactions')).toBeVisible()
+  await expect(page.locator('.EmojiPickerReact')).toBeVisible()
+  await page.screenshot({ path: 'test-results/waha-reactions.png', fullPage: true })
+  await page.getByRole('button', { name: 'Поставить реакцию 👍', exact: true }).click()
+  await expect(reactedMessage.locator('.reaction-chip').filter({ hasText: '👍' })).toContainText('1')
+  const reactionChatName = await page.locator('.conversation-header h2').textContent()
+  await page.reload()
+  await expect(page.locator('.chat-row').first()).toBeVisible()
+  await page.getByLabel('Поиск чатов').fill(reactionChatName!)
+  await page.locator('.chat-row').filter({ hasText: reactionChatName! }).first().click()
+  await expect(reactedMessage.locator('.reaction-chip').filter({ hasText: '👍' })).toContainText('1')
+  await reactedMessage.getByRole('button', { name: 'Убрать реакцию 👍, 1', exact: true }).click()
+  await expect(reactedMessage.locator('.reaction-chip').filter({ hasText: '👍' })).toHaveCount(0)
+  await page.getByLabel('Поиск чатов').fill('')
+
+  const unique = `Проверка интерфейса ${Date.now()}`
+  await page.getByLabel('Текст сообщения').fill(unique)
+  await page.getByRole('button', { name: 'Добавить эмодзи' }).click()
+  await expect(page.locator('.EmojiPickerReact')).toBeVisible()
+  await page.screenshot({ path: 'test-results/waha-emoji.png', fullPage: true })
+  await page.locator('.EmojiPickerReact .epr-emoji').first().click()
+  const textWithEmoji = await page.getByLabel('Текст сообщения').inputValue()
+  expect(textWithEmoji).toContain(unique)
+  expect(textWithEmoji.length).toBeGreaterThan(unique.length)
+  await page.getByRole('button', { name: 'Отправить' }).click()
+  await expect(page.locator('.message-text', { hasText: unique })).toBeVisible()
+
+  await page.locator('input[type=file]').setInputFiles({ name: 'note.txt', mimeType: 'text/plain', buffer: Buffer.from('WAHA Desk browser test') })
+  await expect(page.locator('.attachment-preview')).toContainText('note.txt')
+  await page.getByRole('button', { name: 'Отправить' }).click()
+  await expect(page.locator('.attachment-preview')).toHaveCount(0)
+
+  await page.getByRole('button', { name: 'Поиск в переписке' }).click()
+  await page.getByLabel('Поиск сообщений').fill(unique)
+  await expect(page.locator('.message-text', { hasText: unique })).toHaveCount(1)
+  await page.getByRole('button', { name: 'Закрыть поиск' }).click()
+  await page.screenshot({ path: 'test-results/waha-desktop.png', fullPage: true })
+
+  const previousChatName = await page.locator('.conversation-header h2').textContent()
+  const newPhone = `7900${String(Date.now()).slice(-7)}`
+  const firstMessage = `Новый чат ${Date.now()}`
+  await page.getByRole('button', { name: 'Новый чат', exact: true }).click()
+  await page.getByLabel('Номер телефона').fill(newPhone)
+  await page.getByLabel('Первое сообщение').fill(firstMessage)
+  await page.getByRole('button', { name: 'Отправить и открыть чат' }).click()
+  await expect(page.locator('.chat-row.selected')).toContainText(`+${newPhone}`)
+  await expect(page.locator('.message-text', { hasText: firstMessage })).toBeVisible()
+  await page.getByLabel('Поиск чатов').fill(previousChatName!)
+  await page.locator('.chat-row').filter({ hasText: previousChatName! }).first().click()
+  await expect(page.locator('.message-text', { hasText: unique })).toBeVisible()
+  await page.getByLabel('Поиск чатов').fill('')
+
+  await page.getByRole('button', { name: 'Создать сессию' }).click()
+  const sessionName = `ui_${Date.now()}`
+  await page.getByLabel('Название сессии').fill(sessionName)
+  await page.getByRole('button', { name: 'Создать и показать QR' }).click()
+  await expect(page.getByRole('heading', { name: `Привязка ${sessionName}` })).toBeVisible()
+  await expect(page.locator('.qr-image img')).toBeVisible()
+  await page.getByLabel('Номер для кода привязки').fill('79001234567')
+  await page.getByRole('button', { name: 'Получить код' }).click()
+  await expect(page.locator('.pairing-code')).toHaveText('DEMO-2026')
+  await page.keyboard.press('Escape')
+  await page.locator('.session-row').filter({ hasText: 'default' }).first().click()
+  await expect(page.locator('.chat-row').first()).toBeVisible()
+  await page.locator('.chat-row').first().click()
+
+  await page.setViewportSize({ width: 375, height: 812 })
+  await page.reload()
+  await expect(page.locator('.session-panel')).toBeVisible()
+  await page.locator('.session-row').filter({ hasText: 'default' }).first().click()
+  await expect(page.locator('.chat-list-panel')).toBeVisible()
+  await page.locator('.chat-row').first().click()
+  await expect(page.locator('.conversation-panel')).toBeVisible()
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)
+  expect(overflow).toBe(false)
+  await page.screenshot({ path: 'test-results/waha-mobile.png', fullPage: true })
+
+  expect(consoleErrors).toEqual([])
+  expect(notFound).toEqual([])
+  const metrics = await page.evaluate(() => ({
+    resources: performance.getEntriesByType('resource').length,
+    transferBytes: performance.getEntriesByType('resource').reduce((sum, entry) => sum + (entry as PerformanceResourceTiming).transferSize, 0),
+    domNodes: document.querySelectorAll('*').length,
+  }))
+  console.log(JSON.stringify({ renderedSessions, metrics, consoleErrors, notFound }))
+})
