@@ -21,13 +21,18 @@ export function formatDay(timestamp: number) {
 }
 
 export function formatPresence(presence: import('@/types').ChatPresence | null, chatId: string) {
-  const current = presence?.presences.find((item) => item.participant === chatId) ?? presence?.presences[0]
+  // Ответ presence идёт из WAHA без нормализации: не массив или нечисловой
+  // lastSeen не должны ронять интерфейс (белый экран), показываем пустую строку.
+  const list = Array.isArray(presence?.presences) ? presence.presences : []
+  const current = list.find((item) => item.participant === chatId) ?? list[0]
   if (!current) return ''
   if (current.lastKnownPresence === 'online') return 'в сети'
   if (current.lastKnownPresence === 'typing') return 'печатает…'
   if (current.lastKnownPresence === 'recording') return 'записывает голосовое…'
   if (current.lastSeen) {
-    const timestamp = current.lastSeen > 1_000_000_000_000 ? current.lastSeen / 1000 : current.lastSeen
+    const numeric = Number(current.lastSeen)
+    if (!Number.isFinite(numeric) || numeric <= 0) return ''
+    const timestamp = numeric > 1_000_000_000_000 ? numeric / 1000 : numeric
     const date = new Intl.DateTimeFormat('ru', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(timestamp * 1000))
     return `был(а) в сети: ${date}`
   }

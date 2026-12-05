@@ -170,10 +170,14 @@ function Workspace() {
   // а для свёрнутой вкладки — браузерное уведомление (если разрешено).
   const handleIncomingMessage = (message: Message) => {
     if (message.fromMe) return
-    const viewing = message.chatId === chatId && mobileView === 'conversation'
+    // Чат может быть открыт под любой формой id (@lid из списка GOWS или @c.us).
+    const forms = message.chatIds?.length ? message.chatIds : [message.chatId]
+    const viewing = chatId !== null && forms.includes(chatId) && mobileView === 'conversation'
     if (viewing) { markRead(message.chatId); return }
-    setLocalUnread((prev) => ({ ...prev, [message.chatId]: (prev[message.chatId] ?? 0) + 1 }))
-    const known = chats.find((chat) => chat.id === message.chatId)
+    // Бейдж живёт под формой, в которой чат лежит в списке чатов.
+    const known = chats.find((chat) => forms.includes(chat.id))
+    const badgeKey = known?.id ?? message.chatId
+    setLocalUnread((prev) => ({ ...prev, [badgeKey]: (prev[badgeKey] ?? 0) + 1 }))
     const author = message.participant && message.chatId.includes('@g.us') ? `${phoneFromId(message.participant)}: ` : ''
     const name = known?.name ?? phoneFromId(message.chatId)
     const text = truncatePreview(`${author}${messagePreview(message)}`)

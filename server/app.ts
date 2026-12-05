@@ -99,7 +99,10 @@ export async function buildApp(): Promise<FastifyInstance> {
       } else {
         await unreadStore.bump(connectionId, session, message.chatId, message.id, rawChatId)
       }
-      normalizedPayload = message
+      // chatIds — все формы идентификатора чата (нормализованная и исходная @lid):
+      // вкладка может держать переписку открытой под @lid-ключом из списка чатов GOWS,
+      // и без исходной формы входящее сообщение в неё не долетит в реальном времени.
+      normalizedPayload = { ...message, chatIds: [...new Set([message.chatId, rawChatId].filter(Boolean))] }
     }
     if (event === 'message.reaction') {
       const reaction = normalizeReaction(payload)
@@ -317,9 +320,12 @@ export async function buildApp(): Promise<FastifyInstance> {
       const hasOverviewDetails = typeof chat._chat === 'object' && chat._chat !== null
       const details = (hasOverviewDetails ? chat._chat : chat) as Record<string, unknown>
       const lastMessage = (typeof chat.lastMessage === 'object' && chat.lastMessage ? chat.lastMessage : null) as Record<string, unknown> | null
+      const nameCandidate = chat.name ?? details.name ?? details.pushName
       return {
         id: String(chat.id),
-        name: chat.name || details.name || details.pushName || String(chat.id).split('@')[0],
+        // Имя попадает напрямую в React-рендер: пропускаем только строки,
+        // иначе показываем номер.
+        name: typeof nameCandidate === 'string' && nameCandidate.trim() ? nameCandidate : String(chat.id).split('@')[0],
         picture: String(chat.id) === 'status@broadcast'
           ? null
           : `/api/connections/${connectionId}/sessions/${encodeId(session)}/chats/${encodeId(String(chat.id))}/picture`,
@@ -369,7 +375,7 @@ export async function buildApp(): Promise<FastifyInstance> {
     const query = request.query as { limit?: string; offset?: string }
     const limit = Math.min(Math.max(Number(query.limit) || 50, 1), 100)
     const offset = Math.max(Number(query.offset) || 0, 0)
-    const route = `/api/${encodeId(session)}/chats/${encodeId(chatId)}/messages?limit=${limit}&offset=${offset}&downloadMedia=true`
+    const route = `/api/${encodeId(session)}/chats/${encodeId(chatId)}/messages?limit=${limit}&offset=${offset}&downloadMedia=${config.downloadMedia}`
     const result = await waha.request(store.get(connectionId), route)
     const messages = Array.isArray(result) ? result.map((message) => withReactions(message, connectionId, session)) : []
     if (offset !== 0) return messages
@@ -471,7 +477,12 @@ export async function buildApp(): Promise<FastifyInstance> {
     const { url } = request.query as { url?: string }
     if (!url) throw Object.assign(new Error('URL не указан'), { statusCode: 400 })
     const connection = store.get(connectionId)
-    const target = new URL(url)
+    let target: URL
+    try {
+      target = new URL(url)
+    } catch {
+      throw Object.assign(new Error('Некорректный URL файла'), { statusCode: 400 })
+    }
     const base = new URL(connection.baseUrl)
     if (target.origin !== base.origin || !target.pathname.startsWith('/api/files/')) {
       throw Object.assign(new Error('Недопустимый адрес файла'), { statusCode: 400 })

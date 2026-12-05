@@ -329,7 +329,10 @@ export function Conversation(props: Props) {
                   <article className="message-bubble">
                     {message.participant && props.chat?.id.includes('@g.us') && !message.fromMe && <div className="message-author">{phoneFromId(message.participant)}</div>}
                     {message.replyTo && <div className="quoted-message"><strong>Ответ на сообщение</strong><span>{message.replyTo.body || 'Вложение'}</span></div>}
-                    {message.hasMedia && <MediaView message={message} />}
+                    {/* key: при смене URL медиа после рефетча (WAHA отдала новый
+                        адрес или докачала файл) состояние загрузки стартует заново —
+                        иначе старый loadError навсегда блокирует кнопку открытия. */}
+                    {message.hasMedia && <MediaView key={`${message.id}:${message.media?.url ?? 'none'}`} message={message} />}
                     {message.location && <LocationView location={message.location} />}
                     {message.contacts.length > 0 && <ContactsView contacts={message.contacts} />}
                     {message.poll && <PollView poll={message.poll} />}

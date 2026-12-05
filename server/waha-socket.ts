@@ -55,6 +55,11 @@ function wsUrl(connection: InternalConnection, events: string[]) {
   return url
 }
 
+// Ключ лежит в query-строке URL — в логи он должен попадать только замаскированным.
+function maskUrl(url: string) {
+  return url.replace(/([?&])x-api-key=[^&]*/, '$1x-api-key=***')
+}
+
 export class WahaSocketHub {
   private readonly events: string[]
   private readonly pingIntervalMs: number
@@ -93,7 +98,7 @@ export class WahaSocketHub {
       label: state.label,
       state: state.state,
       attempts: state.attempts,
-      url: state.url.replace(/([?&])x-api-key=[^&]*/, '$1x-api-key=***'),
+      url: maskUrl(state.url),
     }))
   }
 
@@ -173,7 +178,7 @@ export class WahaSocketHub {
       state.attempts += 1
       const delay = Math.min(this.reconnectBaseMs * 2 ** Math.min(state.attempts - 1, 6), this.reconnectMaxMs)
       const jitter = delay >= 1_000 ? randomInt(Math.floor(delay * 0.75), delay + 1) : delay
-      this.log?.('warn', `waha-socket: соединение закрыто, переподключение через ${Math.round(jitter / 100) / 10}s (попытка ${state.attempts})`, { connectionId: state.id, url: state.url })
+      this.log?.('warn', `waha-socket: соединение закрыто, переподключение через ${Math.round(jitter / 100) / 10}s (попытка ${state.attempts})`, { connectionId: state.id, url: maskUrl(state.url) })
       state.timer = setTimeout(() => { state.timer = null; this.connect(state) }, jitter)
     }
 

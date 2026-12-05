@@ -34,6 +34,8 @@ export interface MessageReaction {
 export interface Message {
   id: string
   chatId: string
+  /** Все известные формы chatId (нормализованный @c.us и исходный @lid из события GOWS). */
+  chatIds?: string[]
   timestamp: number
   from?: string
   to?: string

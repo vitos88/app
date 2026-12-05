@@ -78,18 +78,21 @@ export function useRealtime(connectionId: string | null, session: string | null,
           const oldest = seenMessageIds.values().next().value
           if (oldest) seenMessageIds.delete(oldest)
         }
-        // Непрочитанные считаются на сервере и приходят уже учтёнными в списках;
-        // локальный счётчик нужен только для мгновенной пометки до рефетча.
-        queryClient.setQueriesData<InfiniteData<Message[]>>({ queryKey: ['messages', connectionId, session, message.chatId] }, (old) => {
-          if (!old) return old
-          if (old.pages.some((page) => page.some((item) => item.id === message.id))) return old
-          const pages = [...old.pages]
-          pages[0] = [...(pages[0] ?? []), message]
-          return { ...old, pages }
-        })
+        // Переписка может быть открыта под любой из форм chatId: список чатов
+        // у GOWS держит @lid-ключ, а сообщение нормализовано в @c.us.
+        const forms = message.chatIds?.length ? message.chatIds : [message.chatId]
+        for (const form of forms) {
+          queryClient.setQueriesData<InfiniteData<Message[]>>({ queryKey: ['messages', connectionId, session, form] }, (old) => {
+            if (!old) return old
+            if (old.pages.some((page) => page.some((item) => item.id === message.id))) return old
+            const pages = [...old.pages]
+            pages[0] = [...(pages[0] ?? []), message]
+            return { ...old, pages }
+          })
+        }
         queryClient.setQueriesData<InfiniteData<Chat[]>>({ queryKey: ['chats', connectionId, session] }, (old) => {
           if (!old) return old
-          return { ...old, pages: old.pages.map((page) => page.map((chat) => chat.id === message.chatId ? { ...chat, lastMessage: message, timestamp: message.timestamp } : chat)) }
+          return { ...old, pages: old.pages.map((page) => page.map((chat) => forms.includes(chat.id) ? { ...chat, lastMessage: message, timestamp: message.timestamp } : chat)) }
         })
         scheduleChatsRefresh()
         messageCallbackRef.current?.(message)

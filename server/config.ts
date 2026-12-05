@@ -32,5 +32,10 @@ export const config = {
   // скачивание сама — не ждём её ретраи дольше этого срока, иначе
   // вложение «висит» спиннером по полминуты.
   mediaTimeoutMs: Number(process.env.WAHA_MEDIA_TIMEOUT_MS ?? 10_000),
+  // downloadMedia=true заставляет WAHA скачать все медиа страницы истории
+  // до ответа: чаты с нерабочими ссылками (403) открываются заметно дольше.
+  // off = WAHA_DOWNLOAD_MEDIA=off — сообщения приходят быстрее, а вложения
+  // показываются кнопкой «Медиа не скачано WAHA». По умолчанию включено.
+  downloadMedia: !['off', 'false', '0', 'no'].includes((process.env.WAHA_DOWNLOAD_MEDIA ?? '').trim().toLowerCase()),
   maxUploadMb: Number(process.env.MAX_UPLOAD_MB ?? 15),
 }

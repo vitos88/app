@@ -115,7 +115,7 @@ test('нормализует структурированную ошибку м�
   assert.equal(typeof normalized.media?.error, 'string')
   assert.equal(normalized.media?.mimetype, 'image/jpeg')
   assert.equal(normalized.media?.filename, 'photo.jpg')
-  assert.match(normalized.media?.url ?? '', /^\\/api\\/connections\\/connection-test\\/media\\?url=/)
+  assert.match(normalized.media?.url ?? '', /^\/api\/connections\/connection-test\/media\?url=/)
 })
 
 test('восстанавливает счётчик непрочитанных после перезапуска', async () => {
@@ -552,6 +552,33 @@ test('доставляет подписанный webhook в SSE-поток', as
   controller.abort()
   assert.match(received, /event: waha/)
   assert.match(received, /hook/)
+})
+
+test('SSE-сообщение несёт все формы chatId: вкладка с @lid-чатом получит его', async () => {
+  const controller = new AbortController()
+  const stream = await fetch(`${appUrl}/api/events?connectionId=${connectionId}&session=default`, { headers: { authorization: 'Bearer test-access-token' }, signal: controller.signal })
+  assert.equal(stream.status, 200)
+  const reader = stream.body!.getReader()
+  // GOWS: отправитель известен только @lid, телефон — в SenderAlt.
+  const incoming = JSON.stringify({
+    event: 'message', session: 'default',
+    payload: { id: `false_lid_sse_${Date.now()}`, timestamp: Date.now() / 1000, from: '7770001@lid', to: '79000000000@c.us', fromMe: false, body: 'lid-событие', _data: { Info: { SenderAlt: '790011000011@s.whatsapp.net' } } },
+  })
+  const sending = request('POST', `/api/webhooks/waha/${connectionId}`, incoming, { authorization: '', ...signedHeaders(incoming, 'sse-lid-1') })
+  const deadline = Date.now() + 5000
+  let received = ''
+  while (!received.includes('lid-событие') && Date.now() < deadline) {
+    const chunk = await Promise.race([reader.read(), new Promise<never>((_, reject) => setTimeout(() => reject(new Error('SSE timeout')), 5000))])
+    received += new TextDecoder().decode(chunk.value)
+    if (chunk.done) break
+  }
+  await sending
+  controller.abort()
+  assert.match(received, /lid-событие/)
+  // Нормализованная и исходная формы — обе в payload, иначе открытый @lid-чат
+  // не получит входящее в реальном времени.
+  assert.match(received, /"chatId":"790011000011@c\.us"/)
+  assert.match(received, /"chatIds":\["790011000011@c\.us","7770001@lid"\]/)
 })
 
 test('нормализует, сохраняет и доставляет message.reaction в SSE', async () => {
